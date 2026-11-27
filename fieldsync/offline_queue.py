@@ -262,7 +262,9 @@ def sync_queue_item(queue_id):
                 "queue_id": queue_id,
                 "status": retry["status"],
                 "message": (
-                    "Inspection creation failed"
+                    "Inspection creation failed: "
+                    f"HTTP {response.status_code} "
+                    f"{response.text}"
                 ),
             }
 

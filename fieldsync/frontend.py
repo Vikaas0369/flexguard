@@ -5,8 +5,10 @@ from uuid import uuid4
 import gradio as gr
 import httpx
 
-from fieldsync.offline_queue import add_to_queue
-
+from fieldsync.offline_queue import (
+    add_to_queue,
+    sync_queue_item,
+)
 
 
 API_URL = "http://127.0.0.1:9000"
@@ -94,6 +96,35 @@ def create_inspection(
         "risk_level": risk_level,
     }
 
+    def save_locally():
+        queue_id = add_to_queue(
+            location=location,
+            inspector=inspector,
+            finding=finding,
+            notes=notes,
+            risk_level=risk_level,
+            evidence_path=evidence_file,
+            idempotency_key=request_key
+        )
+
+        return (
+            (
+                "SAVED LOCALLY\n\n"
+                f"Local Reference  LOCAL-{queue_id:04d}\n"
+                f"Location         {location}\n"
+                f"Inspector        {inspector}\n"
+                f"Risk             {risk_level}\n"
+                "Status           PENDING\n"
+                "Sync             PENDING SYNC\n\n"
+                "The server response was unavailable or uncertain.\n"
+                "Inspection is preserved for retry."
+            ),
+            "PENDING",
+            f"LOCAL-{queue_id:04d}",
+            None,
+            "PENDING SYNC"
+        )
+
     try:
         response = httpx.post(
             f"{API_URL}/inspections",
@@ -101,10 +132,25 @@ def create_inspection(
             timeout=10
         )
 
+        # Retryable / uncertain server outcomes.
+        # Important for cases such as lost acknowledgement:
+        # the server may already have committed the record.
+        if response.status_code in {
+            500,
+            502,
+            503,
+            504,
+        }:
+            return save_locally()
+
+        # Non-retryable response, such as validation failure.
         if response.status_code != 200:
             return (
-                f"INSPECTION CREATION FAILED\n\n{response.text}",
-                "Failed",
+                (
+                    "INSPECTION CREATION FAILED\n\n"
+                    f"{response.text}"
+                ),
+                "FAILED",
                 "-",
                 None,
                 "NOT READY"
@@ -130,7 +176,10 @@ def create_inspection(
             if mime_type is None:
                 mime_type = "application/octet-stream"
 
-            with open(file_path, "rb") as image_file:
+            with open(
+                file_path,
+                "rb"
+            ) as image_file:
                 files = {
                     "file": (
                         file_path.name,
@@ -151,8 +200,39 @@ def create_inspection(
             if upload_response.status_code == 200:
                 evidence_status = "Evidence uploaded"
 
+            elif upload_response.status_code in {500, 502, 503, 504}:
+                queue_id = add_to_queue(
+                    location=location,
+                    inspector=inspector,
+                    finding=finding,
+                    notes=notes,
+                    risk_level=risk_level,
+                    evidence_path=evidence_file,
+                    idempotency_key=request_key
+                )
+
+                return (
+                    (
+                        "EVIDENCE UPLOAD INCOMPLETE\n\n"
+                        f"Local Reference  LOCAL-{queue_id:04d}\n"
+                        f"Server Reference INS-{inspection_id:04d}\n"
+                        f"Location         {location}\n"
+                        "Status           PENDING\n"
+                        "Sync             PENDING SYNC\n\n"
+                        "The inspection exists on the server, "
+                        "but its evidence upload was interrupted.\n"
+                        "The operation has been preserved for recovery."
+                    ),
+                    "PENDING",
+                    f"LOCAL-{queue_id:04d}",
+                    None,
+                    "PENDING SYNC"
+                )
+
             else:
-                evidence_status = "Evidence upload failed"
+                evidence_status = (
+                    f"Evidence rejected (HTTP {upload_response.status_code})"
+                )
 
         message = (
             "INSPECTION CREATED\n\n"
@@ -172,32 +252,138 @@ def create_inspection(
             "NOT READY"
         )
 
-    except Exception:
-        queue_id = add_to_queue(
-            location=location,
-            inspector=inspector,
-            finding=finding,
-            notes=notes,
-            risk_level=risk_level,
-            evidence_path=evidence_file,
-            idempotency_key=request_key
+    except httpx.RequestError:
+        return save_locally()
+
+
+def retry_sync(inspection_reference):
+
+    if not inspection_reference:
+        return (
+            "NO OFFLINE INSPECTION TO SYNC",
+            "Waiting",
+            "-",
+            None,
+            "NOT READY"
         )
+
+    if not inspection_reference.startswith("LOCAL-"):
+        return (
+            "THIS INSPECTION IS NOT PENDING OFFLINE SYNC",
+            "Waiting",
+            inspection_reference,
+            None,
+            "NOT READY"
+        )
+
+    try:
+        # Check connectivity first.
+        # Do not consume a retry attempt while
+        # the backend path is still unavailable.
+        health_response = httpx.get(
+            f"{API_URL}/health",
+            timeout=3
+        )
+
+        if health_response.status_code != 200:
+            return (
+                (
+                    "SYNC NOT ATTEMPTED\n\n"
+                    "Backend is still unavailable.\n"
+                    "Inspection remains safely queued."
+                ),
+                "PENDING",
+                inspection_reference,
+                None,
+                "PENDING SYNC"
+            )
+
+        queue_id = int(
+            inspection_reference.replace(
+                "LOCAL-",
+                ""
+            )
+        )
+
+        sync_result = sync_queue_item(
+            queue_id
+        )
+
+        queue_status = sync_result.get(
+            "status",
+            "PENDING"
+        )
+
+        if queue_status == "SYNCED":
+            inspection_id = (
+                sync_result["inspection_id"]
+            )
+
+            inspection_code = (
+                f"INS-{inspection_id:04d}"
+            )
+
+            return (
+                (
+                    "OFFLINE INSPECTION SYNCED\n\n"
+                    f"Reference      {inspection_code}\n"
+                    "Status         SUBMITTED\n"
+                    "Sync           SYNCED"
+                ),
+                "SUBMITTED",
+                inspection_code,
+                inspection_id,
+                "SYNCED"
+            )
+
+        if queue_status == "FAILED":
+            return (
+                (
+                    "SYNC FAILED\n\n"
+                    f"{sync_result.get('message', '')}\n"
+                    "Retry limit reached."
+                ),
+                "FAILED",
+                inspection_reference,
+                None,
+                "FAILED"
+            )
 
         return (
             (
-                "SAVED LOCALLY\n\n"
-                f"Local Reference  LOCAL-{queue_id:04d}\n"
-                f"Location         {location}\n"
-                f"Inspector        {inspector}\n"
-                f"Risk             {risk_level}\n"
-                "Status           PENDING\n\n"
-                "Backend unavailable.\n"
-                "Inspection is waiting for synchronisation."
+                "SYNC RETRY INCOMPLETE\n\n"
+                f"{sync_result.get('message', '')}\n"
+                f"Queue Status    {queue_status}"
             ),
             "PENDING",
-            f"LOCAL-{queue_id:04d}",
+            inspection_reference,
             None,
-            "PENDING"
+            "PENDING SYNC"
+        )
+
+    except httpx.RequestError:
+        return (
+            (
+                "SYNC NOT ATTEMPTED\n\n"
+                "Backend is still unavailable.\n"
+                "Inspection remains safely queued."
+            ),
+            "PENDING",
+            inspection_reference,
+            None,
+            "PENDING SYNC"
+        )
+
+    except Exception as error:
+        return (
+            (
+                "SYNC RETRY FAILED\n\n"
+                f"{error}"
+            ),
+            "PENDING",
+            inspection_reference,
+            None,
+            "PENDING SYNC"
         )
 
 
@@ -593,6 +779,10 @@ with gr.Blocks(
                     elem_id="create-button"
                 )
 
+                retry_sync_button = gr.Button(
+                    "RETRY SYNC"
+                )
+
                 submit_button = gr.Button(
                     "SUBMIT INSPECTION",
                     elem_id="submit-button"
@@ -663,7 +853,7 @@ with gr.Blocks(
                     """
                 )
 
-    create_button.click(
+    create_event = create_button.click(
         fn=create_inspection,
         inputs=[
             location,
@@ -680,6 +870,30 @@ with gr.Blocks(
             current_inspection_id,
             sync_status
         ]
+    )
+
+    create_event.then(
+        fn=check_api_status,
+        outputs=api_status
+    )
+
+    retry_sync_event = retry_sync_button.click(
+        fn=retry_sync,
+        inputs=[
+            inspection_reference
+        ],
+        outputs=[
+            result,
+            inspection_status,
+            inspection_reference,
+            current_inspection_id,
+            sync_status
+        ]
+    )
+
+    retry_sync_event.then(
+        fn=check_api_status,
+        outputs=api_status
     )
 
     submit_button.click(

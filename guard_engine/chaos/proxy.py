@@ -19,6 +19,7 @@ VALID_MODES = {
     "drop",
     "unstable",
     "lost_ack",
+    "evidence_error",
 }
 
 
@@ -151,6 +152,21 @@ async def proxy_request(
             )
 
     headers = {}
+
+    if (
+        CHAOS_MODE == "evidence_error"
+        and request.method == "POST"
+        and path.startswith("inspections/")
+        and path.rstrip("/").endswith("/evidence")
+    ):
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": (
+                    "Simulated evidence upload failure"
+                )
+            },
+        )
 
     content_type = request.headers.get(
         "content-type"
