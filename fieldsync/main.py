@@ -282,7 +282,7 @@ def test_error():
     )
 
 @app.post("/test/interrupted-upload")
-async def interrupted_upload():
+async def evidence_upload_failure():
     raise HTTPException(
         status_code=500,
         detail="Simulated interrupted upload"

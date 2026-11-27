@@ -7,7 +7,7 @@ import httpx
 PROXY_URL = "http://127.0.0.1:9000"
 
 
-def run_interrupted_upload():
+def run_evidence_upload_recovery():
     run_id = uuid4().hex[:8]
     key = str(uuid4())
 
@@ -348,5 +348,5 @@ def run_interrupted_upload():
 
 if __name__ == "__main__":
     print(
-        run_interrupted_upload()
+        run_evidence_upload_recovery()
     )

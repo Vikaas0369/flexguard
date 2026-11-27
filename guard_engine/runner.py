@@ -24,8 +24,8 @@ from guard_engine.scenarios.offline_recovery import (
 from guard_engine.scenarios.lost_acknowledgement import (
     run as run_lost_acknowledgement,
 )
-from guard_engine.scenarios.interrupted_upload import (
-    run_interrupted_upload,
+from guard_engine.scenarios.evidence_upload_recovery import (
+    run_evidence_upload_recovery,
 )
 from guard_engine.scenarios.missing_record import (
     run_missing_record,
@@ -61,7 +61,7 @@ def run_tests():
         run_slow_response,
         run_offline_recovery,
         run_lost_acknowledgement,
-        run_interrupted_upload,
+        run_evidence_upload_recovery,
         run_missing_record,
         run_duplicate_record,
         run_changed_data,

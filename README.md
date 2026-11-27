@@ -15,25 +15,17 @@ The project contains two main components:
 
 ## Why FlexGuard
 
-Field applications often operate outside reliable office networks.
+Offline field applications can fail in ways that a normal successful API request does not reveal.
 
-A normal HTTP 200 response does not prove that an application will behave safely when:
+FlexGuard focuses on three reliability questions:
 
-- connectivity disappears
-- a server processes a request but the acknowledgement is lost
-- an offline record must synchronize later
-- an evidence upload fails
-- the client retries the same operation
-- records disappear or are duplicated
-- stored values change unexpectedly
-- attachments are missing or corrupted
-- the backend becomes slow or unavailable
+- What happens when an inspection cannot reach the server?
+- What happens when the server saves a record but the client never receives the acknowledgement?
+- What happens when an inspection is created but its evidence upload fails?
 
-FlexGuard was built to explore these failure modes systematically.
+The project tests whether those operations can be recovered without losing data, creating duplicate business records, or silently accepting missing evidence.
 
-The project focuses on a simple question:
-
-> **When something goes wrong between the field application and the server, does important inspection data remain recoverable, consistent, and safe?**
+> **Goal:** verify that important field data remains recoverable and consistent when communication between the client and server becomes unreliable.
 
 ---
 
@@ -160,6 +152,8 @@ They test real end-to-end behavior rather than simply confirming that an HTTP er
 
 ### Offline Recovery
 
+In the automated suite, this scenario models temporary API unavailability through the Chaos Proxy; it is a recovery test for an unavailable backend path, not a physical network-disconnection emulator.
+
 FlexGuard validates this flow:
 
 ```text
@@ -280,205 +274,87 @@ It does **not** mean that FieldSync suffered an unresolved production failure.
 
 ## Test Status, Type, and Outcome
 
-FlexGuard keeps three concepts separate.
+FlexGuard separates three concepts:
 
-### Test Status
+| Concept | Values | Meaning |
+|---|---|---|
+| Test Status | `PASS` / `FAIL` | Whether the check verified its expected condition |
+| Scenario Type | `RESILIENCE` / `DETECTOR` | Whether the test validates application recovery or fault detection |
+| System Outcome | `SAFE` / `DETECTED` / `UNSAFE` | The resulting reliability interpretation |
 
-**PASS**
+A resilience scenario passes only when the reference application preserves or recovers the required business operation safely.
 
-The FlexGuard check executed successfully and verified its expected condition.
-
-**FAIL**
-
-The check could not verify the expected behavior.
-
-### Scenario Type
-
-**RESILIENCE**
-
-Tests whether FieldSync safely preserves or recovers the real business operation.
-
-**DETECTOR**
-
-Tests whether FlexGuard correctly identifies an injected fault or integrity problem.
-
-### System Outcome
-
-**SAFE**
-
-A resilience scenario completed with the required integrity and recovery conditions satisfied.
-
-**DETECTED**
-
-FlexGuard successfully identified an intentionally injected fault.
-
-**UNSAFE**
-
-A required check failed.
-
-Example:
-
-```text
-Scenario: Offline Recovery
-Status:   PASS
-Type:     RESILIENCE
-Outcome:  SAFE
-Risk:     Critical
-```
-
-Compared with:
-
-```text
-Scenario: HTTP 500
-Status:   PASS
-Type:     DETECTOR
-Outcome:  DETECTED
-Risk:     Medium
-```
-
-That distinction prevents a detector self-test from being presented as proof that the application itself recovered.
+A detector check passes when FlexGuard correctly identifies an intentionally injected fault.
 
 ---
 
-## Risk Engine
+## Risk Engine and Release Decision
 
-Each scenario has a risk classification:
+Each scenario has a risk level:
 
 ```text
 Low
 Medium
 High
 Critical
-```
 
-FlexGuard also calculates a weighted **Test Assurance Score** across the checks.
+FlexGuard calculates a weighted Test Assurance Score across all checks, while release approval is based on the application-resilience scenarios.
 
-A successful current run looks like:
+A successful run currently reports:
+Application Resilience: 4/4 SAFE
+Detector Checks: 9/9 PASS
+Test Assurance Score: 100.0%
+Overall Risk: Low
+Release Decision: RELEASE APPROVED
 
-```text
-Total Checks:             13
-Application Resilience:   4 / 4 SAFE
-Detector Checks:          9 / 9 PASS
-Failed Checks:            0
-Test Assurance Score:     100.0%
-Overall Risk:             Low
-```
+Release rules:
+Any required resilience scenario UNSAFE
+→ BLOCK RELEASE
 
-The percentage is a supporting test metric.
+All required resilience scenarios SAFE
+→ RELEASE APPROVED
 
-It is **not** the primary release rule.
+Any detector check FAIL
+→ CI pipeline FAIL
 
-Application resilience is evaluated separately.
-
----
-
-## Release Decision
-
-The release decision is based on the real application-resilience scenarios.
-
-```text
-Application Resilience
-        |
-        v
-Are all required resilience scenarios SAFE?
-        |
-      /   \
-    No     Yes
-    |       |
-    v       v
- BLOCK    RELEASE
-RELEASE   APPROVED
-```
-
-For the current prototype:
-
-```text
-Offline Recovery UNSAFE
-        ->
-BLOCK RELEASE
-
-Lost Acknowledgement UNSAFE
-        ->
-BLOCK RELEASE
-
-Evidence Upload Recovery UNSAFE
-        ->
-BLOCK RELEASE
-```
-
-Detector checks are handled separately.
-
-If a detector check fails, the CI pipeline also fails because the FlexGuard test harness itself cannot be considered healthy.
+The assurance score is a supporting test metric, not a claim of production reliability.
 
 ---
 
 ## Failure Replay
 
-FlexGuard records retry behavior so a failure sequence can be inspected after execution.
+FlexGuard records retry attempts and the final state of a failed operation.
 
 Example:
 
 ```text
 Request started
-Retry attempt 1
-Server returned HTTP 500
-Retry required
-Retry attempt 2
-Server returned HTTP 500
-Retry required
-Retry attempt 3
-Server returned HTTP 500
+Retry attempt 1 → HTTP 500
+Retry attempt 2 → HTTP 500
+Retry attempt 3 → HTTP 500
 Maximum retries reached
 Final state: FAILED
-```
 
-This provides a simple reproducible timeline instead of only reporting:
-
-```text
-Test failed
-```
+This makes failure behavior reproducible and easier to investigate than a single generic error message.
 
 ---
 
 ## Dashboard
 
-The dashboard intentionally separates application behavior from test-harness validation.
+The FlexGuard dashboard separates:
 
-### Application Resilience
+- **Application Resilience** — whether FieldSync safely recovered the operation
+- **Detector Checks** — whether FlexGuard correctly detected injected faults
 
-Displays the four real resilience scenarios:
-
-```text
-Normal Request
-Offline Recovery
-Lost Acknowledgement
-Evidence Upload Recovery
-```
-
-### FlexGuard Detector Checks
-
-Displays the nine fault and integrity detector checks separately.
-
-The dashboard summary includes:
+A successful run shows:
 
 ```text
-Total Checks
-Application Resilience
-Detector Checks
-Failed Checks
-Test Assurance Score
-Overall Risk
-Release Decision
-```
-
-A successful run currently reports:
-
-```text
-Application Resilience   4 / 4 SAFE
-Detector Checks          9 / 9 PASS
-Failed Checks            0
-Release Decision          RELEASE APPROVED
-```
+Application Resilience: 4/4 SAFE
+Detector Checks: 9/9 PASS
+Failed Checks: 0
+Test Assurance Score: 100.0%
+Overall Risk: Low
+Release Decision: RELEASE APPROVED
 
 ---
 
@@ -506,62 +382,28 @@ The same validation executes automatically in CI.
 
 # CI/CD
 
-FlexGuard uses GitHub Actions to execute the reliability suite automatically.
+FlexGuard uses GitHub Actions on pushes and pull requests to `main`.
 
-The workflow runs on pushes and pull requests to the `main` branch.
+The pipeline:
 
 ```text
-Checkout repository
-        |
-        v
 Install dependencies
-        |
-        v
-Run release-gate unit tests
-        |
-        v
-Start FieldSync API
-        |
-        v
-Start Chaos Proxy
-        |
-        v
-Run FlexGuard
-        |
-        +--------------------------+
-        |                          |
-        v                          v
-Application Resilience      Detector Checks
-        |                          |
-        +-------------+------------+
-                      |
-                      v
-             Generate JSON Report
-                      |
-                      v
-               Release Decision
-                      |
-                 +----+----+
-                 |         |
-                 v         v
-               PASS       FAIL
-```
+→ Run release-gate tests
+→ Start FieldSync API
+→ Start Chaos Proxy
+→ Run all 13 FlexGuard checks
+→ Generate JSON report
+→ Apply release decision
 
-A successful CI result looks like:
-
-```text
-FLEXGUARD CI REPORT
-========================
+A successful run reports:
 Application Resilience: 4/4 SAFE
 Detector Checks: 9/9 PASS
 Test Assurance Score: 100.0%
 Overall Risk: Low
 Release Decision: RELEASE APPROVED
-
 PIPELINE RESULT: PASS
-```
 
-The generated JSON report is uploaded as a GitHub Actions artifact rather than stored permanently in the repository.
+The generated JSON report is uploaded as a GitHub Actions artifact rather than committed to the repository.
 
 ---
 
@@ -613,78 +455,34 @@ The FieldSync and FlexGuard browser tabs open automatically.
 
 # Demo Flow
 
-## 1. Create a normal inspection
+1. Start the environment:
 
-Open FieldSync and enter:
+```powershell
+python app.py
 
-```text
-Location
-Inspector
-Finding
-Notes
-Risk Level
-Evidence
-```
+2. In FieldSync, create a normal inspection and show that it can reach SUBMITTED / SYNCED.
+3. Explain the three important recovery cases:
+API unavailable
+→ queue locally
+→ retry
+→ recover
 
-Create and submit the inspection.
+Lost acknowledgement
+→ retry same idempotency key
+→ exactly one server record
 
-The successful state should show:
+Evidence upload failure
+→ preserve operation
+→ retry evidence
+→ verify SHA-256 checksum
 
-```text
-Status: SUBMITTED
-Sync:   SYNCED
-```
+4. Run the FlexGuard test suite from the dashboard.
+5. Show the final result:
+Application Resilience: 4/4 SAFE
+Detector Checks: 9/9 PASS
+Release Decision: RELEASE APPROVED
 
-## 2. Explain the engineering problem
-
-A normal submission is not the difficult case.
-
-The important question is what happens when:
-
-```text
-connectivity disappears
-a response is lost
-an upload fails
-a retry occurs
-```
-
-## 3. Run FlexGuard
-
-Switch to the FlexGuard dashboard and click:
-
-```text
-RUN FLEXGUARD TEST SUITE
-```
-
-## 4. Show Application Resilience
-
-Highlight:
-
-```text
-Offline Recovery
-Lost Acknowledgement
-Evidence Upload Recovery
-```
-
-These demonstrate real recovery behavior.
-
-## 5. Show Detector Checks
-
-Explain that FlexGuard also verifies that intentionally injected faults and data-integrity problems are detected correctly.
-
-## 6. Show the release decision
-
-A successful run should display:
-
-```text
-Application Resilience   4 / 4 SAFE
-Detector Checks          9 / 9 PASS
-Release Decision         RELEASE APPROVED
-```
-
-## 7. Show GitHub Actions
-
-Open the latest workflow run and show that the same suite executes automatically in CI.
+The same validation is also executed automatically by GitHub Actions.
 
 ---
 
@@ -709,57 +507,32 @@ Open the latest workflow run and show that the same suite executes automatically
 
 ```text
 FlexGuard/
-|
-|-- app.py
-|
-|-- fieldsync/
-|   |-- main.py
-|   |-- database.py
-|   |-- models.py
-|   |-- frontend.py
-|   `-- offline_queue.py
-|
-|-- guard_engine/
-|   |-- runner.py
-|   |-- replay.py
-|   |-- risk_engine.py
-|   |-- dashboard.py
-|   |-- ci_runner.py
-|   |
-|   |-- chaos/
-|   |   `-- proxy.py
-|   |
-|   `-- scenarios/
-|       |-- normal_request.py
-|       |-- offline_recovery.py
-|       |-- lost_acknowledgement.py
-|       |-- interrupted_upload.py
-|       |-- timeout_request.py
-|       |-- http_500.py
-|       |-- slow_response.py
-|       |-- missing_record.py
-|       |-- duplicate_record.py
-|       |-- changed_data.py
-|       |-- missing_attachment.py
-|       |-- checksum_validation.py
-|       `-- failure_replay.py
-|
-|-- tests/
-|   `-- test_release_gate.py
-|
-|-- docs/
-|   `-- screenshots/
-|
-|-- reports/
-|-- uploads/
-|
-|-- requirements.txt
-|-- .gitignore
-|-- LICENSE
-`-- README.md
-```
+├── app.py
+├── fieldsync/
+│   ├── main.py
+│   ├── frontend.py
+│   ├── offline_queue.py
+│   ├── database.py
+│   └── models.py
+├── guard_engine/
+│   ├── runner.py
+│   ├── ci_runner.py
+│   ├── risk_engine.py
+│   ├── dashboard.py
+│   ├── chaos/
+│   │   └── proxy.py
+│   └── scenarios/
+│       ├── offline_recovery.py
+│       ├── lost_acknowledgement.py
+│       ├── evidence_upload_recovery.py
+│       └── other detector scenarios
+├── tests/
+│   └── test_release_gate.py
+├── docs/screenshots/
+├── requirements.txt
+└── README.md
 
-`interrupted_upload.py` retains its historical filename, but the active scenario implemented inside it is **Evidence Upload Recovery**.
+The repository is organized around three layers: the FieldSync reference application, the FlexGuard reliability engine, and the automated CI/release-gate tests.
 
 ---
 
@@ -767,25 +540,16 @@ FlexGuard/
 
 FlexGuard demonstrates practical work with:
 
-- API development
-- offline-first workflow design
-- persistent retry queues
-- failure injection
-- chaos testing
-- unreliable-network simulation
+- offline and retry workflow design
+- persistent local queues
+- API failure injection
 - idempotent request handling
 - lost-acknowledgement recovery
 - duplicate prevention
-- evidence recovery
-- SHA-256 integrity verification
-- local/server state validation
-- automated testing
-- failure replay
-- risk classification
-- release assurance
+- evidence-upload recovery
+- SHA-256 integrity validation
+- automated reliability testing
 - CI/CD release gates
-- GitHub Actions
-- reproducible defect scenarios
 - distributed-systems failure reasoning
 
 ---
@@ -803,22 +567,11 @@ The project does **not**:
 - reverse engineer FlexManager
 - claim that FlexManager has any of the simulated defects
 - attempt to reproduce FlexManager's internal implementation
+- guarantee evidence recovery across app restarts or temporary-file cleanup; the prototype currently stores the selected evidence file path rather than copying the file into queue-owned durable storage
 
 The simulated scenarios represent general engineering risks that can occur in offline and distributed field applications.
 
 The Chaos Proxy and reference application are designed for demonstration and engineering validation, not production-scale network emulation or load testing.
-
----
-
-# Motivation
-
-FlexGuard was created after studying the engineering challenges involved in offline field applications.
-
-The project explores how failure injection, recovery validation, data-integrity checks, and CI release gates can be combined to test difficult field-workflow conditions before software is released.
-
-The objective is not to reproduce a commercial platform.
-
-The objective is to demonstrate a practical reliability-engineering approach to a difficult class of software problems.
 
 ---
 
