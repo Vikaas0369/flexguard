@@ -334,8 +334,10 @@ Retry attempt 2 → HTTP 500
 Retry attempt 3 → HTTP 500
 Maximum retries reached
 Final state: FAILED
+```
 
 This makes failure behavior reproducible and easier to investigate than a single generic error message.
+
 
 ---
 
@@ -355,6 +357,7 @@ Failed Checks: 0
 Test Assurance Score: 100.0%
 Overall Risk: Low
 Release Decision: RELEASE APPROVED
+```
 
 ---
 
